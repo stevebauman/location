@@ -8,9 +8,9 @@ use GeoIp2\Model\City;
 use GeoIp2\Model\Country;
 use GeoIp2\WebService\Client;
 use Illuminate\Console\Command;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Fluent;
 use Illuminate\Support\Str;
 use PharData;
@@ -19,6 +19,7 @@ use RecursiveIteratorIterator;
 use RuntimeException;
 use Stevebauman\Location\Position;
 use Stevebauman\Location\Request;
+use Throwable;
 
 class MaxMind extends Driver implements Updatable
 {
@@ -27,48 +28,65 @@ class MaxMind extends Driver implements Updatable
      */
     public function update(Command $command): void
     {
+        $url = $this->getDatabaseUrl();
+
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+
+        $licenseKeys = array_filter([(string) ($query['license_key'] ?? ''), $this->getLicenseKey()], 'filled');
+
+        throw_if(
+            empty($licenseKeys) && parse_url($url, PHP_URL_HOST) === 'download.maxmind.com',
+            new RuntimeException('Failed to download MaxMind database. A license key is required.')
+        );
+
         $database = $this->getLocalDatabase();
 
+        // Each run works in its own directory, so concurrent runs never read or delete each other's files.
         File::ensureDirectoryExists(
-            $root = $database->directory()
+            $directory = $database->directory().'/maxmind-'.Str::random(16)
         );
 
-        $storage = Storage::build([
-            'driver' => 'local',
-            'root' => $root,
-        ]);
+        try {
+            $tarFilePath = $directory.'/maxmind.tar.gz';
 
-        $tarFilePath = $storage->path(
-            $tarFileName = 'maxmind.tar.gz'
-        );
+            try {
+                $this->download($url, $tarFilePath);
+            } catch (Throwable $e) {
+                // The license key is part of the URL, which HTTP errors quote in whatever encoding the URL used.
+                $message = preg_replace('/(license_key=)[^&#\s\'"]*/i', '$1********', $e->getMessage());
 
+                $secrets = Arr::flatten(array_map(fn ($key) => [$key, urlencode($key), rawurlencode($key)], $licenseKeys));
+
+                throw new RuntimeException(str_replace($secrets, '********', $message));
+            }
+
+            $archive = new PharData($tarFilePath);
+
+            $file = $this->discoverDatabaseFile($archive);
+
+            $relativePath = implode('/', [Str::of($file->getPath())->basename(), $file->getFilename()]);
+
+            $archive->extractTo($directory, $relativePath, true);
+
+            $database->install($directory.'/'.$relativePath);
+        } finally {
+            File::deleteDirectory($directory);
+        }
+    }
+
+    /**
+     * Download the database archive from the given URL into the given path.
+     */
+    protected function download(string $url, string $path): void
+    {
         $response = Http::withOptions([
-            'sink' => $tarFilePath,
-        ])->get(
-            $this->getDatabaseUrl()
-        );
+            'sink' => $path,
+        ])->get($url);
 
         throw_if(
             $response->failed(),
             new RuntimeException('Failed to download MaxMind database. Response: '.$response->body())
         );
-
-        $archive = new PharData($tarFilePath);
-
-        $file = $this->discoverDatabaseFile($archive);
-
-        $directory = Str::of($file->getPath())->basename();
-
-        $relativePath = implode('/', [$directory, $file->getFilename()]);
-
-        $archive->extractTo($storage->path('/'), $relativePath, true);
-
-        try {
-            $database->install($storage->path($relativePath));
-        } finally {
-            $storage->delete($tarFileName);
-            $storage->deleteDirectory($directory);
-        }
     }
 
     /**
@@ -193,7 +211,7 @@ class MaxMind extends Driver implements Updatable
      */
     protected function getLicenseKey(): string
     {
-        return config('location.maxmind.license_key', config('location.maxmind.web.license_key'));
+        return (string) config('location.maxmind.license_key', config('location.maxmind.web.license_key'));
     }
 
     /**
