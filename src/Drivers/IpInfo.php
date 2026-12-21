@@ -12,7 +12,7 @@ class IpInfo extends HttpDriver
      */
     public function url(string $ip): string
     {
-        $url = "http://ipinfo.io/$ip";
+        $url = "https://ipinfo.io/$ip";
 
         if ($token = config('location.ipinfo.token')) {
             $url .= '?token='.$token;

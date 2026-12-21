@@ -182,7 +182,7 @@ Location::fake([
 | [IpApi](https://ip-api.com) | - | No | Default driver. The free API is for non-commercial use and is rate limited. |
 | [IpApiPro](https://pro.ip-api.com) | `IP_API_TOKEN` | Yes | Paid version of IpApi, same fields. |
 | [IpData](https://ipdata.co) | `IPDATA_TOKEN` | Yes | Token required. |
-| [IpInfo](https://ipinfo.io) | `IPINFO_TOKEN` (optional) | No | Doesn't return the country name. |
+| [IpInfo](https://ipinfo.io) | `IPINFO_TOKEN` (optional) | Yes | Doesn't return the country name. |
 | [IpInfo Lite](https://ipinfo.io/lite) | `IPINFO_TOKEN` | Yes | Country only. |
 | [Kloudend](https://ipapi.co) | `KLOUDEND_TOKEN` (optional) | Yes | |
 | [GeoPlugin](https://www.geoplugin.com) | - | No | The free API has been discontinued, requests without a paid plan return `403`. |
