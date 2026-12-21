@@ -8,6 +8,16 @@ use Stevebauman\Location\Drivers\IpInfo;
 use Stevebauman\Location\Facades\Location;
 use Stevebauman\Location\Position;
 
+it('builds HTTPS URLs with and without the optional token', function () {
+    $driver = new IpInfo;
+
+    config(['location.ipinfo.token' => null]);
+    expect($driver->url('192.0.2.1'))->toBe('https://ipinfo.io/192.0.2.1');
+
+    config(['location.ipinfo.token' => 'example']);
+    expect($driver->url('2001:db8::1'))->toBe('https://ipinfo.io/2001:db8::1?token=example');
+});
+
 it('it can process fluent response', function () {
     $driver = m::mock(IpInfo::class)->makePartial();
 
