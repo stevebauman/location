@@ -47,6 +47,11 @@ class LocalMaxMindDatabase
      */
     public function lastModified(): ?int
     {
+        // Building a local disk would create the directory with private permissions before installation.
+        if (! $this->disk && ! is_file($this->path)) {
+            return null;
+        }
+
         [$disk, $path] = $this->destination();
 
         if (! $disk->exists($path) || ! $disk->exists($path.'.last-modified')) {
