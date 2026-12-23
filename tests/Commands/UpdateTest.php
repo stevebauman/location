@@ -38,7 +38,7 @@ it('outputs progress for each updatable driver', function () {
     $this->artisan(Update::class)
         ->expectsOutputToContain(sprintf('Updating driver [%s]...', $updatable::class))
         ->expectsOutputToContain(sprintf('Successfully updated driver [%s].', $updatable::class))
-        ->expectsOutputToContain('All configured drivers have been updated.')
+        ->expectsOutputToContain('All configured drivers are up to date.')
         ->assertSuccessful();
 });
 
@@ -50,7 +50,7 @@ it('does not output driver progress when no updatable drivers exist', function (
 
     $this->artisan(Update::class)
         ->doesntExpectOutputToContain('Updating driver')
-        ->expectsOutputToContain('All configured drivers have been updated.')
+        ->expectsOutputToContain('All configured drivers are up to date.')
         ->assertSuccessful();
 });
 
@@ -58,7 +58,7 @@ it('succeeds when no drivers are configured', function () {
     Location::shouldReceive('drivers')->once()->andReturn([]);
 
     $this->artisan(Update::class)
-        ->expectsOutputToContain('All configured drivers have been updated.')
+        ->expectsOutputToContain('All configured drivers are up to date.')
         ->assertSuccessful();
 });
 

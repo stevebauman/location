@@ -52,6 +52,7 @@ it('publishes the installed database while holding the local lock', function () 
     $storage = m::mock(Filesystem::class);
     $storage->shouldNotReceive('readStream');
     $storage->shouldReceive('lastModified')->once()->with('databases/city.mmdb')->andReturn(1000);
+    $storage->shouldReceive('put')->once()->with('databases/city.mmdb.last-modified', '')->andReturn(true);
     $storage->shouldReceive('put')->once()->with('databases/city.mmdb', m::type('resource'))
         ->andReturnUsing(function ($key, $stream) use ($storage) {
             $path = config('location.maxmind.local.path');
@@ -69,6 +70,7 @@ it('publishes the installed database while holding the local lock', function () 
 
 it('fails the update when the shared database cannot be published', function () {
     $storage = m::mock(Filesystem::class);
+    $storage->shouldReceive('exists')->once()->with('databases/city.mmdb')->andReturn(false);
     $storage->shouldReceive('put')->once()
         ->with('databases/city.mmdb', m::on(fn ($stream) => is_resource($stream)))
         ->andReturn(false);

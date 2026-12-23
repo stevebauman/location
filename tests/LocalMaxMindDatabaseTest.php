@@ -31,6 +31,14 @@ it('resolves a fresh database using the current configuration', function () {
         ->and($second->directory())->toBe($local->path('second'));
 });
 
+it('checks for a local release date without creating the database directory', function () {
+    $local = Storage::fake('local');
+    $database = new LocalMaxMindDatabase($local->path('maxmind/city.mmdb'), null, 'city.mmdb', 3600);
+
+    expect($database->lastModified())->toBeNull()
+        ->and(is_dir($database->directory()))->toBeFalse();
+});
+
 it('installs and publishes a validated database', function () {
     $local = Storage::fake('local');
     $shared = Storage::fake('shared');
