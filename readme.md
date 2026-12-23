@@ -295,8 +295,20 @@ Schedule::command('location:update')
     ->onOneServer();
 ```
 
-Other servers will download the database from the shared disk when it is first
-needed and refresh their local copy after its TTL has elapsed.
+By default, each server downloads the database from the shared disk on its
+first lookup. To have the database ready before the first request, run this
+command on each server during deployment.
+
+```bash
+php artisan location:cache
+```
+
+The command checks the shared disk immediately, even if the lookup TTL hasn't
+elapsed. It only copies the database when the local file is missing or the
+shared version has changed. It never contacts MaxMind or writes to the shared
+disk. Run `location:update` once to publish the database before caching it.
+If the shared database is missing or invalid, the command fails and leaves
+any existing local copy in place.
 
 Each server coordinates refreshes with a lock beside its local database. While
 one worker refreshes the database, other workers continue using the existing

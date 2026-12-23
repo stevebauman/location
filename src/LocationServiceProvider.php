@@ -3,6 +3,7 @@
 namespace Stevebauman\Location;
 
 use Illuminate\Support\ServiceProvider;
+use Stevebauman\Location\Commands\Cache;
 use Stevebauman\Location\Commands\Update;
 use Stevebauman\Location\Drivers\LocalMaxMindDatabase;
 
@@ -21,7 +22,10 @@ class LocationServiceProvider extends ServiceProvider
             $this->publishes([$config => config_path('location.php')]);
         }
 
-        $this->commands(Update::class);
+        $this->commands([
+            Cache::class,
+            Update::class,
+        ]);
     }
 
     /**
