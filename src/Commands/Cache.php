@@ -3,6 +3,8 @@
 namespace Stevebauman\Location\Commands;
 
 use Illuminate\Console\Command;
+use MaxMind\Db\Reader\InvalidDatabaseException;
+use RuntimeException;
 use Stevebauman\Location\Drivers\LocalMaxMindDatabase;
 
 class Cache extends Command
@@ -12,7 +14,7 @@ class Cache extends Command
      *
      * @var string
      */
-    protected $signature = 'location:cache';
+    protected $signature = 'location:cache {--fallback= : Path to a local MaxMind database to use if the sync fails}';
 
     /**
      * The description of the console command.
@@ -32,7 +34,19 @@ class Cache extends Command
             return static::FAILURE;
         }
 
-        $database->sync();
+        try {
+            $database->sync();
+        } catch (RuntimeException|InvalidDatabaseException $e) {
+            if (! $fallback = $this->option('fallback')) {
+                throw $e;
+            }
+
+            $database->useFallback($fallback);
+
+            $this->warn('Unable to sync from shared storage. Using a local MaxMind database that may be out of date.');
+
+            return static::SUCCESS;
+        }
 
         $this->info('The local MaxMind database is in sync with shared storage.');
 

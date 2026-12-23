@@ -312,6 +312,18 @@ it from the shared disk. Even when the versions match, the command verifies
 that the MaxMind reader can open the local file. If it can't retrieve a valid
 replacement, the command fails and leaves the existing file in place.
 
+To let a deployment continue when shared storage is unavailable, use
+`--fallback` with the path to the database from the previous deployment.
+
+```bash
+php artisan location:cache --fallback=/var/www/current/database/maxmind/GeoLite2-City.mmdb
+```
+
+If the sync fails, the command keeps a readable local database or copies the
+fallback file after validating it. It warns you that the local copy may be
+out of date and never publishes it to shared storage. If neither file is
+usable, the command fails.
+
 Each server coordinates refreshes with a lock beside its local database. While
 one worker refreshes the database, other workers continue using the existing
 copy. If a refresh fails, the existing database is retained and another attempt

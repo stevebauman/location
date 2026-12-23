@@ -8,6 +8,7 @@ use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Filesystem\LockableFile;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
+use InvalidArgumentException;
 use MaxMind\Db\Reader\InvalidDatabaseException;
 use RuntimeException;
 
@@ -86,6 +87,32 @@ class LocalMaxMindDatabase
         if ($this->disk) {
             $this->refresh(force: true);
         }
+    }
+
+    /**
+     * Keep a usable local database or restore it from the given file.
+     */
+    public function useFallback(string $path): void
+    {
+        $this->withLock(function () use ($path) {
+            if ($this->hasValidLocalDatabase()) {
+                return;
+            }
+
+            throw_unless(
+                is_file($path) && is_readable($path),
+                new RuntimeException('The fallback MaxMind database is missing or unreadable.')
+            );
+
+            // The fallback must not inherit the shared version of the file it replaces.
+            if (is_file($this->versionPath())) {
+                unlink($this->versionPath());
+            }
+
+            $this->store(fopen($path, 'rb'));
+
+            touch($this->path.'.checked', now()->timestamp);
+        });
     }
 
     /**
@@ -240,7 +267,7 @@ class LocalMaxMindDatabase
             (new Reader($this->path))->close();
 
             return true;
-        } catch (InvalidDatabaseException) {
+        } catch (InvalidArgumentException|InvalidDatabaseException) {
             return false;
         }
     }
