@@ -4,6 +4,9 @@ namespace Stevebauman\Location\Tests\Drivers;
 
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Fluent;
@@ -11,6 +14,7 @@ use Mockery as m;
 use RuntimeException;
 use Stevebauman\Location\Commands\Update;
 use Stevebauman\Location\Drivers\IpApi;
+use Stevebauman\Location\Drivers\LocalMaxMindDatabase;
 use Stevebauman\Location\Drivers\MaxMind;
 use Stevebauman\Location\Facades\Location;
 use Stevebauman\Location\Position;
@@ -55,6 +59,125 @@ it('can update database on configured storage disk', function () {
     expect($localPath)->toBeFile()
         ->and($localPath.'.version')->toBeFile();
 });
+
+it('keeps concurrent updates from removing each other\'s files', function () {
+    config([
+        'location.maxmind.license_key' => '123',
+        'location.maxmind.local.url' => 'http://example.com',
+    ]);
+
+    Http::fake([
+        'http://example.com' => fn () => Http::response(file_get_contents(__DIR__.'/../fixtures/maxmind.tar.gz')),
+    ]);
+
+    // A second update runs to completion, cleanup included, while the first is about to install.
+    app()->bind(LocalMaxMindDatabase::class, fn () => new class(database_path('maxmind/GeoLite2-City.mmdb'), null, '', 3600) extends LocalMaxMindDatabase
+    {
+        public static bool $interleaved = false;
+
+        public function install(string $source): void
+        {
+            if (! self::$interleaved) {
+                self::$interleaved = true;
+
+                app(MaxMind::class)->update(m::mock(Command::class));
+            }
+
+            parent::install($source);
+        }
+    });
+
+    app(MaxMind::class)->update(m::mock(Command::class));
+
+    expect(database_path('maxmind/GeoLite2-City.mmdb'))->toBeFile()
+        ->and(glob(database_path('maxmind/maxmind-*')))->toBe([]);
+});
+
+it('keeps the installed database and leaves no files behind when the download fails', function () {
+    config([
+        'location.maxmind.license_key' => '123',
+        'location.maxmind.local.url' => 'http://example.com',
+    ]);
+
+    File::ensureDirectoryExists(database_path('maxmind'));
+    File::copy(__DIR__.'/../fixtures/GeoLite2-City-Test.mmdb', $path = database_path('maxmind/GeoLite2-City.mmdb'));
+
+    Http::fake([
+        'http://example.com' => Http::response('Service unavailable', 503),
+    ]);
+
+    expect(fn () => app(MaxMind::class)->update(m::mock(Command::class)))
+        ->toThrow(RuntimeException::class, 'Failed to download MaxMind database. Response: Service unavailable');
+
+    expect(file_get_contents($path))->toBe(file_get_contents(__DIR__.'/../fixtures/GeoLite2-City-Test.mmdb'))
+        ->and(glob(database_path('maxmind/maxmind-*')))->toBe([])
+        ->and(database_path('maxmind/maxmind.tar.gz'))->not->toBeFile();
+});
+
+it('refuses to download the database without a license key', function (?string $key) {
+    config([
+        'location.maxmind.license_key' => $key,
+        'location.maxmind.local.url' => 'https://download.maxmind.com/app/geoip_download_by_token?edition_id=GeoLite2-City&license_key=&suffix=tar.gz',
+    ]);
+
+    Http::fake();
+
+    expect(fn () => app(MaxMind::class)->update(m::mock(Command::class)))
+        ->toThrow(RuntimeException::class, 'A license key is required.');
+
+    Http::assertNothingSent();
+})->with(['empty' => '', 'missing' => null]);
+
+it('updates the database from a custom url without a license key', function () {
+    config(['location.maxmind.license_key' => null]);
+
+    Http::fake([
+        'https://mirror.example/*' => Http::response(file_get_contents(__DIR__.'/../fixtures/maxmind.tar.gz')),
+    ]);
+
+    $driver = new class extends MaxMind
+    {
+        protected function getDatabaseUrl(): string
+        {
+            return 'https://mirror.example/GeoLite2-City.tar.gz';
+        }
+    };
+
+    $driver->update(m::mock(Command::class));
+
+    expect(database_path('maxmind/GeoLite2-City.mmdb'))->toBeFile()
+        ->and(glob(database_path('maxmind/maxmind-*')))->toBe([]);
+});
+
+it('does not reveal the license key when the download fails', function (string $encoded) {
+    config([
+        'location.maxmind.license_key' => 'secret+key/123',
+        'location.maxmind.local.url' => 'https://download.maxmind.com/app/geoip_download_by_token?edition_id=GeoLite2-City&license_key='.$encoded.'&suffix=tar.gz',
+    ]);
+
+    Http::fake(fn (Request $request) => throw new ConnectionException(
+        'cURL error 7: Failed to connect for '.$request->url().' (key secret+key/123)'
+    ));
+
+    try {
+        app(MaxMind::class)->update(m::mock(Command::class));
+
+        $this->fail('The update should have failed.');
+    } catch (RuntimeException $e) {
+        expect($e->getMessage())
+            ->toContain('cURL error 7')
+            ->toContain('license_key=********&suffix=tar.gz')
+            ->toContain('(key ********)')
+            ->not->toContain('secret')
+            ->not->toContain('ecret')
+            ->and($e->getPrevious())->toBeNull();
+    }
+})->with([
+    'raw' => 'secret+key/123',
+    'lowercase percent-encoding' => 'secret%2bkey%2f123',
+    'uppercase percent-encoding' => 'secret%2Bkey%2F123',
+    'encoded unreserved characters' => '%73ecret%2Bkey%2F123',
+]);
 
 it('can use database from configured storage disk', function () {
     Storage::fake('maxmind');
