@@ -59,6 +59,49 @@ it('checks shared storage before the lookup TTL expires and only copies changed 
     Http::assertNothingSent();
 });
 
+it('repairs a corrupt local database even when the shared version is unchanged', function () {
+    Http::fake();
+    $local = Storage::fake('local');
+    $shared = Storage::fake('shared');
+    $database = file_get_contents(__DIR__.'/../fixtures/GeoLite2-City-Test.mmdb');
+    $shared->put('city.mmdb', $database);
+
+    config([
+        'location.maxmind.storage.disk' => 'shared',
+        'location.maxmind.storage.path' => 'city.mmdb',
+        'location.maxmind.local.path' => $local->path('city.mmdb'),
+    ]);
+
+    expect(Artisan::call('location:cache'))->toBe(Command::SUCCESS);
+
+    $local->put('city.mmdb', 'corrupt database');
+
+    expect(Artisan::call('location:cache'))->toBe(Command::SUCCESS);
+    expect($local->get('city.mmdb'))->toBe($database);
+
+    Http::assertNothingSent();
+});
+
+it('fails when the matching local and shared databases are both corrupt', function () {
+    Http::fake();
+    $local = Storage::fake('local');
+    $shared = Storage::fake('shared');
+    $shared->put('city.mmdb', 'invalid replacement');
+    $local->put('city.mmdb', 'corrupt database');
+    $local->put('city.mmdb.version', (string) $shared->lastModified('city.mmdb'));
+
+    config([
+        'location.maxmind.storage.disk' => 'shared',
+        'location.maxmind.storage.path' => 'city.mmdb',
+        'location.maxmind.local.path' => $local->path('city.mmdb'),
+    ]);
+
+    expect(fn () => Artisan::call('location:cache'))->toThrow(InvalidDatabaseException::class);
+    expect($local->get('city.mmdb'))->toBe('corrupt database');
+
+    Http::assertNothingSent();
+});
+
 it('fails when shared storage is not configured', function () {
     Http::fake();
     config(['location.maxmind.storage.disk' => null]);
