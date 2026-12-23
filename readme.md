@@ -303,12 +303,14 @@ command on each server during deployment.
 php artisan location:cache
 ```
 
-The command checks the shared disk immediately, even if the lookup TTL hasn't
-elapsed. It only copies the database when the local file is missing or the
-shared version has changed. It never contacts MaxMind or writes to the shared
-disk. Run `location:update` once to publish the database before caching it.
-If the shared database is missing or invalid, the command fails and leaves
-any existing local copy in place.
+Run `location:update` once to publish the database before caching it.
+`location:cache` checks the shared disk immediately, even if the lookup TTL
+hasn't elapsed. It never contacts MaxMind or writes to the shared disk.
+
+If the local database is missing, out of date or corrupt, the command copies
+it from the shared disk. Even when the versions match, the command verifies
+that the MaxMind reader can open the local file. If it can't retrieve a valid
+replacement, the command fails and leaves the existing file in place.
 
 Each server coordinates refreshes with a lock beside its local database. While
 one worker refreshes the database, other workers continue using the existing

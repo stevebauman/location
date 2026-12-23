@@ -8,6 +8,7 @@ use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Filesystem\LockableFile;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
+use MaxMind\Db\Reader\InvalidDatabaseException;
 use RuntimeException;
 
 class LocalMaxMindDatabase
@@ -78,7 +79,7 @@ class LocalMaxMindDatabase
     }
 
     /**
-     * Bring the updating server's local copy in sync regardless of the lookup TTL.
+     * Ensure the local database is valid and in sync regardless of the lookup TTL.
      */
     public function sync(): void
     {
@@ -144,7 +145,7 @@ class LocalMaxMindDatabase
 
                 throw_if($version === false, new RuntimeException('Failed to read shared MaxMind database timestamp.'));
 
-                if ($this->shouldDownload($version)) {
+                if ($this->shouldDownload($version) || ($force && ! $this->hasValidLocalDatabase())) {
                     $this->store($this->disk->readStream($this->storagePath));
                 }
 
@@ -228,6 +229,20 @@ class LocalMaxMindDatabase
         return ! is_file($this->path)
             || ! is_file($this->versionPath())
             || (int) file_get_contents($this->versionPath()) !== $version;
+    }
+
+    /**
+     * Determine if the MaxMind reader can open the cached database.
+     */
+    protected function hasValidLocalDatabase(): bool
+    {
+        try {
+            (new Reader($this->path))->close();
+
+            return true;
+        } catch (InvalidDatabaseException) {
+            return false;
+        }
     }
 
     /**
