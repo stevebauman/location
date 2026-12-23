@@ -2,12 +2,16 @@
 
 namespace Stevebauman\Location\Drivers;
 
+use DateTimeImmutable;
+use DateTimeZone;
 use Exception;
 use GeoIp2\Database\Reader;
 use GeoIp2\Model\City;
 use GeoIp2\Model\Country;
 use GeoIp2\WebService\Client;
 use Illuminate\Console\Command;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -20,8 +24,62 @@ use RuntimeException;
 use Stevebauman\Location\Position;
 use Stevebauman\Location\Request;
 
-class MaxMind extends Driver implements Updatable
+class MaxMind extends Driver implements ChecksForUpdates
 {
+    /**
+     * Determine if the installed database matches MaxMind's latest release.
+     *
+     * @see https://dev.maxmind.com/geoip/updating-databases/#checking-for-the-latest-release-date
+     */
+    public function isUpToDate(): bool
+    {
+        $database = $this->getLocalDatabase();
+
+        $installed = $database->lastModified();
+
+        if ($installed === null) {
+            return false;
+        }
+
+        try {
+            $response = Http::head($this->getDatabaseUrl());
+        } catch (ConnectionException) {
+            // The original exception can include the license key in the download URL.
+            throw new ConnectionException('Unable to connect to MaxMind to check for database updates.');
+        }
+
+        // Custom download servers may only support GET requests.
+        if (in_array($response->status(), [405, 501], true)) {
+            return false;
+        }
+
+        throw_unless(
+            $response->successful(),
+            new RuntimeException("Failed to check for MaxMind database updates (HTTP {$response->status()}).")
+        );
+
+        $latest = $this->lastModified($response);
+
+        if ($latest === null || $latest > $installed) {
+            return false;
+        }
+
+        $database->sync();
+
+        return true;
+    }
+
+    /**
+     * Get the release timestamp from a MaxMind download response.
+     */
+    protected function lastModified(Response $response): ?int
+    {
+        $header = $response->header('Last-Modified');
+        $date = DateTimeImmutable::createFromFormat(DATE_RFC7231, $header, new DateTimeZone('UTC'));
+
+        return $date && $date->format(DATE_RFC7231) === $header ? $date->getTimestamp() : null;
+    }
+
     /**
      * Update the MaxMind database.
      */
@@ -64,7 +122,7 @@ class MaxMind extends Driver implements Updatable
         $archive->extractTo($storage->path('/'), $relativePath, true);
 
         try {
-            $database->install($storage->path($relativePath));
+            $database->install($storage->path($relativePath), $this->lastModified($response));
         } finally {
             $storage->delete($tarFileName);
             $storage->deleteDirectory($directory);

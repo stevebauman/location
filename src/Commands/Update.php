@@ -3,6 +3,7 @@
 namespace Stevebauman\Location\Commands;
 
 use Illuminate\Console\Command;
+use Stevebauman\Location\Drivers\ChecksForUpdates;
 use Stevebauman\Location\Drivers\Driver;
 use Stevebauman\Location\Drivers\Updatable;
 use Stevebauman\Location\Facades\Location;
@@ -14,7 +15,7 @@ class Update extends Command
      *
      * @var string
      */
-    protected $signature = 'location:update';
+    protected $signature = 'location:update {--force : Skip checking for newer data before updating}';
 
     /**
      * The description of the console command.
@@ -29,6 +30,12 @@ class Update extends Command
     public function handle(): int
     {
         foreach ($this->drivers() as $driver) {
+            if (! $this->option('force') && $driver instanceof ChecksForUpdates && $driver->isUpToDate()) {
+                $this->line(sprintf('Driver [%s] is already up to date.', $driver::class));
+
+                continue;
+            }
+
             $this->line(sprintf('Updating driver [%s]...', $driver::class));
 
             $driver->update($this);
@@ -38,7 +45,7 @@ class Update extends Command
             $this->newLine();
         }
 
-        $this->line('All configured drivers have been updated.');
+        $this->line('All configured drivers are up to date.');
 
         return static::SUCCESS;
     }

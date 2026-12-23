@@ -231,8 +231,17 @@ To set up MaxMind to retrieve the user's location from your own server, you must
 5. Run `php artisan location:update` to download the latest `.mmdb` file into your `database/maxmind` directory
 6. That's it, you're all set!
 
-> **Note**: Keep in mind, you'll need to update this file by running `location:update` 
-> on a regular basis to retrieve the most current information from your visitors.
+Run `php artisan location:update` regularly to keep your database current.
+After the first download, the command uses a [HEAD request](https://dev.maxmind.com/geoip/updating-databases/#checking-for-the-latest-release-date)
+to check MaxMind's `Last-Modified` header. If you already have the latest
+release, the command skips the download and preserves your download quota.
+
+The command saves the release date beside the database in a `.last-modified`
+file. An existing installation without this file downloads the database once
+to record the date. If your download server doesn't support HEAD or doesn't
+return a usable date, the command downloads the database as usual.
+
+To skip the check and download a fresh copy, run `php artisan location:update --force`.
 
 #### Sharing a MaxMind database across servers
 
@@ -268,8 +277,11 @@ MAXMIND_STORAGE_PATH=maxmind/GeoLite2-City.mmdb
 MAXMIND_STORAGE_TTL=3600
 ```
 
-The `ttl` value is the number of seconds a local database may be used before the
-configured disk is checked for a newer version.
+The `ttl` value controls how often location lookups check the shared disk for
+a newer database. The updater saves the `.last-modified` file on this disk
+alongside the database so another server can take over the schedule. If the
+shared copy is current, `location:update` also brings the server's local
+copy up to date without downloading the database from MaxMind.
 
 Only one server should be scheduled to download and publish the database from
 MaxMind. Laravel's `onOneServer` method may be used when every server uses the

@@ -7,6 +7,7 @@ use GeoIp2\Database\Reader;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Filesystem\LockableFile;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 
 class LocalMaxMindDatabase
@@ -42,40 +43,94 @@ class LocalMaxMindDatabase
     }
 
     /**
+     * Get MaxMind's release timestamp for the installed or published database.
+     */
+    public function lastModified(): ?int
+    {
+        [$disk, $path] = $this->destination();
+
+        if (! $disk->exists($path) || ! $disk->exists($path.'.last-modified')) {
+            return null;
+        }
+
+        $timestamp = $disk->get($path.'.last-modified');
+
+        return ctype_digit((string) $timestamp) ? (int) $timestamp : null;
+    }
+
+    /**
+     * Get the disk and path that the updater publishes to.
+     *
+     * @return array{Filesystem, string}
+     */
+    protected function destination(): array
+    {
+        if ($this->disk) {
+            return [$this->disk, $this->storagePath];
+        }
+
+        return [Storage::build(['driver' => 'local', 'root' => $this->directory()]), basename($this->path)];
+    }
+
+    /**
+     * Bring the updating server's local copy in sync regardless of the lookup TTL.
+     */
+    public function sync(): void
+    {
+        if ($this->disk) {
+            $this->refresh(force: true);
+        }
+    }
+
+    /**
      * Install and publish a MaxMind database.
      */
-    public function install(string $source): void
+    public function install(string $source, ?int $lastModified = null): void
     {
-        $this->withLock(function () use ($source) {
+        $this->withLock(function () use ($source, $lastModified) {
             $this->store(fopen($source, 'rb'));
 
-            if (! $this->disk) {
-                return;
+            if ($this->disk) {
+                $this->publish();
             }
 
-            $stream = fopen($this->path, 'rb');
+            [$disk, $path] = $this->destination();
 
-            try {
-                throw_unless(
-                    $this->disk->put($this->storagePath, $stream),
-                    new RuntimeException('Failed to publish MaxMind database.')
-                );
-            } finally {
-                fclose($stream);
-            }
-
-            $this->writeVersion($this->disk->lastModified($this->storagePath));
-            touch($this->path.'.checked', now()->timestamp);
+            // A download without a release date must also clear any previous date.
+            throw_unless(
+                $disk->put($path.'.last-modified', (string) $lastModified),
+                new RuntimeException('Failed to save the MaxMind database release timestamp.')
+            );
         });
+    }
+
+    /**
+     * Publish the installed database to shared storage.
+     */
+    protected function publish(): void
+    {
+        $stream = fopen($this->path, 'rb');
+
+        try {
+            throw_unless(
+                $this->disk->put($this->storagePath, $stream),
+                new RuntimeException('Failed to publish MaxMind database.')
+            );
+        } finally {
+            fclose($stream);
+        }
+
+        $this->writeVersion($this->disk->lastModified($this->storagePath));
+        touch($this->path.'.checked', now()->timestamp);
     }
 
     /**
      * Refresh the local database from shared storage.
      */
-    protected function refresh(): void
+    protected function refresh(bool $force = false): void
     {
-        $this->withLock(function () {
-            if (! $this->expired()) {
+        $this->withLock(function () use ($force) {
+            if (! $force && ! $this->expired()) {
                 return;
             }
 
@@ -94,7 +149,7 @@ class LocalMaxMindDatabase
                     touch($this->path.'.checked', now()->timestamp);
                 }
             }
-        }, wait: ! is_file($this->path));
+        }, wait: $force || ! is_file($this->path));
     }
 
     /**
